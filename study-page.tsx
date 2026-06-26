@@ -1,0 +1,326 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import confetti from "canvas-confetti"
+import { Check, Pause, Play, Square, Zap } from "lucide-react"
+import { Card, ProgressRing, SectionTitle } from "./primitives"
+import { SUBJECTS, xpForMinutes, type SubjectKey } from "@/lib/study-league-data"
+import { cn } from "@/lib/utils"
+
+type Phase = "setup" | "active" | "reward"
+
+export type SessionResult = {
+  minutes: number
+  subject: SubjectKey
+  xpGained: number
+  leveledUp: boolean
+  newLevel: number
+}
+
+const PRESETS = [15, 25, 45, 60]
+
+const ENCOURAGEMENTS = [
+  "Incredible focus! Your brain is getting stronger.",
+  "You showed up and crushed it. Keep the streak alive!",
+  "Every minute counts and you just banked a bunch.",
+  "That's how champions are made. On to the next!",
+]
+
+export function StudyPage({
+  onComplete,
+}: {
+  onComplete: (minutes: number, subject: SubjectKey) => SessionResult
+}) {
+  const [phase, setPhase] = useState<Phase>("setup")
+  const [minutes, setMinutes] = useState(25)
+  const [subject, setSubject] = useState<SubjectKey>("math")
+  const [elapsed, setElapsed] = useState(0) // seconds
+  const [paused, setPaused] = useState(false)
+  const [result, setResult] = useState<SessionResult | null>(null)
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const goalSeconds = minutes * 60
+  const subjectMeta = SUBJECTS.find((s) => s.key === subject)!
+
+  useEffect(() => {
+    if (phase !== "active" || paused) return
+    timerRef.current = setInterval(() => {
+      setElapsed((e) => e + 1)
+    }, 1000)
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current)
+    }
+  }, [phase, paused])
+
+  useEffect(() => {
+    if (phase === "active" && elapsed >= goalSeconds && goalSeconds > 0) {
+      finish()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [elapsed, goalSeconds, phase])
+
+  function start() {
+    setElapsed(0)
+    setPaused(false)
+    setPhase("active")
+  }
+
+  function finish() {
+    if (timerRef.current) clearInterval(timerRef.current)
+    const studied = Math.max(1, Math.min(minutes, Math.round(elapsed / 60) || minutes))
+    const r = onComplete(studied, subject)
+    setResult(r)
+    setPhase("reward")
+  }
+
+  function reset() {
+    setResult(null)
+    setElapsed(0)
+    setPhase("setup")
+  }
+
+  if (phase === "active") {
+    return (
+      <ActiveSession
+        elapsed={elapsed}
+        goalSeconds={goalSeconds}
+        paused={paused}
+        subjectLabel={subjectMeta.label}
+        onTogglePause={() => setPaused((p) => !p)}
+        onFinish={finish}
+      />
+    )
+  }
+
+  if (phase === "reward" && result) {
+    return <RewardScreen result={result} onContinue={reset} />
+  }
+
+  return (
+    <div className="space-y-6">
+      <header>
+        <h1 className="font-display text-2xl font-extrabold text-foreground">Study Session</h1>
+        <p className="text-sm font-semibold text-muted-foreground">Set your focus and start earning XP.</p>
+      </header>
+
+      {/* Duration */}
+      <section>
+        <SectionTitle>How long?</SectionTitle>
+        <Card>
+          <div className="flex items-end justify-center gap-2 py-2">
+            <span className="font-display text-5xl font-extrabold text-foreground tabular-nums">{minutes}</span>
+            <span className="mb-1.5 text-lg font-bold text-muted-foreground">min</span>
+          </div>
+          <input
+            type="range"
+            min={5}
+            max={120}
+            step={5}
+            value={minutes}
+            onChange={(e) => setMinutes(Number(e.target.value))}
+            aria-label="Study duration in minutes"
+            className="mt-1 h-2 w-full cursor-pointer appearance-none rounded-full bg-muted accent-primary"
+          />
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            {PRESETS.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setMinutes(p)}
+                className={cn(
+                  "rounded-2xl py-2 text-sm font-bold transition-colors",
+                  minutes === p
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {p}m
+              </button>
+            ))}
+          </div>
+          <p className="mt-3 flex items-center justify-center gap-1.5 text-sm font-bold text-xp">
+            <Zap className="h-4 w-4" fill="currentColor" />
+            Earn up to {xpForMinutes(minutes)} XP
+          </p>
+        </Card>
+      </section>
+
+      {/* Subject */}
+      <section>
+        <SectionTitle>What are you studying?</SectionTitle>
+        <div className="grid grid-cols-2 gap-3">
+          {SUBJECTS.map((s) => {
+            const active = s.key === subject
+            return (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => setSubject(s.key)}
+                className={cn(
+                  "flex items-center gap-3 rounded-3xl border-2 bg-card p-3.5 text-left transition-all",
+                  active ? "border-primary shadow-sm" : "border-border hover:border-primary/40",
+                )}
+              >
+                <span className={cn("flex h-11 w-11 items-center justify-center rounded-2xl", s.soft, s.color)}>
+                  <s.icon className="h-5 w-5" />
+                </span>
+                <span className="font-bold text-foreground">{s.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      <button
+        type="button"
+        onClick={start}
+        className="flex w-full items-center justify-center gap-2 rounded-3xl bg-primary py-4 font-display text-lg font-extrabold text-primary-foreground shadow-lg shadow-primary/30 transition-transform active:scale-[0.98]"
+      >
+        <Play className="h-5 w-5" fill="currentColor" />
+        Start Session
+      </button>
+    </div>
+  )
+}
+
+function fmt(seconds: number) {
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`
+}
+
+function ActiveSession({
+  elapsed,
+  goalSeconds,
+  paused,
+  subjectLabel,
+  onTogglePause,
+  onFinish,
+}: {
+  elapsed: number
+  goalSeconds: number
+  paused: boolean
+  subjectLabel: string
+  onTogglePause: () => void
+  onFinish: () => void
+}) {
+  const pct = Math.min(100, (elapsed / goalSeconds) * 100)
+  const remaining = Math.max(0, goalSeconds - elapsed)
+
+  return (
+    <div className="flex min-h-[70vh] flex-col items-center justify-center space-y-8 text-center">
+      <div>
+        <p className="text-sm font-bold uppercase tracking-wide text-muted-foreground">Now studying</p>
+        <p className="font-display text-2xl font-extrabold text-foreground">{subjectLabel}</p>
+      </div>
+
+      <ProgressRing value={pct} size={240} stroke={18} barClassName="text-primary">
+        <div className="text-center">
+          <p className="font-display text-5xl font-extrabold tabular-nums text-foreground">{fmt(remaining)}</p>
+          <p className="mt-1 text-sm font-bold text-muted-foreground">{Math.round(pct)}% complete</p>
+        </div>
+      </ProgressRing>
+
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onTogglePause}
+          className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-border bg-card text-foreground transition-transform active:scale-95"
+          aria-label={paused ? "Resume" : "Pause"}
+        >
+          {paused ? <Play className="h-6 w-6" fill="currentColor" /> : <Pause className="h-6 w-6" fill="currentColor" />}
+        </button>
+        <button
+          type="button"
+          onClick={onFinish}
+          className="flex items-center gap-2 rounded-full bg-primary px-8 py-4 font-display text-lg font-extrabold text-primary-foreground shadow-lg shadow-primary/30 transition-transform active:scale-95"
+        >
+          <Square className="h-5 w-5" fill="currentColor" />
+          Finish &amp; Collect
+        </button>
+      </div>
+      <p className="max-w-xs text-pretty text-sm font-semibold text-muted-foreground">
+        Stay focused. Your XP is counting up the whole time you study.
+      </p>
+    </div>
+  )
+}
+
+function RewardScreen({ result, onContinue }: { result: SessionResult; onContinue: () => void }) {
+  const [displayXp, setDisplayXp] = useState(0)
+  const encouragement = useRef(ENCOURAGEMENTS[Math.floor(Math.random() * ENCOURAGEMENTS.length)]).current
+
+  useEffect(() => {
+    // confetti burst
+    const fire = (particleRatio: number, opts: confetti.Options) =>
+      confetti({
+        origin: { y: 0.6 },
+        ...opts,
+        particleCount: Math.floor(200 * particleRatio),
+      })
+    fire(0.25, { spread: 26, startVelocity: 55 })
+    fire(0.2, { spread: 60 })
+    fire(0.35, { spread: 100, decay: 0.91, scalar: 0.8 })
+    fire(0.1, { spread: 120, startVelocity: 25, decay: 0.92, scalar: 1.2 })
+    fire(0.1, { spread: 120, startVelocity: 45 })
+
+    if (result.leveledUp) {
+      setTimeout(() => {
+        confetti({ particleCount: 160, spread: 90, origin: { y: 0.5 } })
+      }, 500)
+    }
+
+    // count up XP
+    const duration = 1100
+    const startTime = performance.now()
+    let raf = 0
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - startTime) / duration)
+      setDisplayXp(Math.round(p * result.xpGained))
+      if (p < 1) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [result])
+
+  return (
+    <div className="flex min-h-[70vh] flex-col items-center justify-center space-y-6 text-center">
+      {result.leveledUp && (
+        <div className="animate-pop-in rounded-full bg-gold/15 px-5 py-2">
+          <p className="font-display text-lg font-extrabold text-gold">Level Up! You reached Level {result.newLevel}</p>
+        </div>
+      )}
+
+      <div className="animate-pop-in">
+        <div className="relative mx-auto flex h-32 w-32 items-center justify-center rounded-full bg-primary/15">
+          <div className="flex h-24 w-24 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/40">
+            <Check className="h-12 w-12" strokeWidth={3} />
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h1 className="font-display text-3xl font-extrabold text-foreground">Session Complete!</h1>
+        <p className="mt-1 text-base font-semibold text-muted-foreground">You studied for {result.minutes} minutes</p>
+      </div>
+
+      <div className="flex items-center gap-2 rounded-full bg-xp/15 px-6 py-3">
+        <Zap className="h-7 w-7 text-xp" fill="currentColor" />
+        <span className="font-display text-4xl font-extrabold tabular-nums text-xp animate-count-bounce">
+          +{displayXp}
+        </span>
+        <span className="mt-2 text-lg font-bold text-xp/80">XP</span>
+      </div>
+
+      <p className="max-w-xs text-pretty font-display text-lg font-bold leading-snug text-foreground">{encouragement}</p>
+
+      <button
+        type="button"
+        onClick={onContinue}
+        className="w-full max-w-xs rounded-3xl bg-primary py-4 font-display text-lg font-extrabold text-primary-foreground shadow-lg shadow-primary/30 transition-transform active:scale-[0.98]"
+      >
+        Continue
+      </button>
+    </div>
+  )
+}
